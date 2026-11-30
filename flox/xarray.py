@@ -503,6 +503,15 @@ def xarray_reduce(
 
     if missing_dim:
         for k, v in missing_dim.items():
+            # Reducing over no dimensions is the identity for most reductions, but not these.
+            if func == "count":
+                v = v.notnull().astype(np.intp)
+            elif func in ["var", "std", "nanvar", "nanstd"]:
+                v = xr.zeros_like(v, dtype=np.result_type(v.dtype, np.float64)).where(
+                    v.notnull() & (finalize_kwargs.get("ddof", 0) < 1)
+                )
+            elif func in ["any", "all"]:
+                v = v.astype(bool)
             missing_group_dims = {d: size for d, size in group_sizes.items() if d not in v.dims}
             # The expand_dims is for backward compat with xarray's questionable behaviour
             if missing_group_dims:

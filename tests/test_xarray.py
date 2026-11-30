@@ -844,3 +844,20 @@ def test_nanmedian_gh_494():
     result_pandas = pd.Series(data).rename("data").groupby(group.values).agg("median")
     result_pandas.index.name = "group"
     pd.testing.assert_series_equal(result_flox, result_pandas)
+
+
+@pytest.mark.parametrize("func", ["count", "var", "std", "any", "all", "sum", "mean", "max"])
+def test_reduce_data_var_without_reduced_dims(func):
+    # https://github.com/xarray-contrib/flox/issues/527
+    ds = xr.Dataset(
+        {
+            "a": (("time", "x"), [[1.0, np.nan], [3.0, 4.0], [5.0, 6.0]]),
+            "b": ("x", [1.5, np.nan]),
+            "c": ("x", [1, 2]),
+        },
+        coords={"labels": ("time", [0, 0, 1])},
+    )
+    actual = xarray_reduce(ds, "labels", func=func)
+    with xr.set_options(use_flox=False):
+        expected = getattr(ds.groupby("labels"), func)()
+    xr.testing.assert_identical(expected, actual)
