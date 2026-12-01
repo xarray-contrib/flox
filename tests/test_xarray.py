@@ -267,6 +267,22 @@ def test_xarray_reduce_single_grouper(engine):
     xr.testing.assert_allclose(actual, expected)
 
 
+@pytest.mark.parametrize("needs_broadcast", [False, True])
+def test_reduce_dataset_with_different_reduction_dims(needs_broadcast):
+    # https://github.com/xarray-contrib/flox/issues/280
+    ds = xr.Dataset(
+        {"air": (("time", "lat", "lon"), np.ones((3, 2, 4)))},
+        coords={"lon": [0, 1, 2, 3], "station": ["A", "B"]},
+    )
+    ds["air2"] = ds.air.sum("lat")
+    if needs_broadcast:
+        ds["time_only"] = ("time", [1, 2, 3])
+
+    expected = ds.groupby("lon").count(dim=ds.air.dims)
+    actual = xarray_reduce(ds, "lon", func="count", dim=ds.air.dims)
+    xr.testing.assert_identical(actual, expected)
+
+
 def test_xarray_reduce_errors():
     da = xr.DataArray(np.ones((12,)), dims="x")
     by = xr.DataArray(np.ones((12,)), dims="x")
