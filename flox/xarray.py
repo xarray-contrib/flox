@@ -282,7 +282,7 @@ def xarray_reduce(
         dim_tuple = tuple(grouper_dims)
 
     # broadcast to make sure grouper dimensions are present in the array.
-    exclude_dims = tuple(d for d in ds.dims if d not in grouper_dims and d not in dim_tuple)
+    exclude_dims = tuple(d for d in ds.dims if d not in grouper_dims)
 
     if any(d not in grouper_dims and d not in obj.dims for d in dim_tuple):
         raise ValueError(f"Cannot reduce over absent dimensions {dim}.")
@@ -322,8 +322,6 @@ def xarray_reduce(
             return result
 
     ds = ds.drop_vars([var for var in maybe_drop if var in ds.variables])
-
-    axis = tuple(range(-len(dim_tuple), 0))
 
     # Set expected_groups and convert to index since we need coords, sizes
     # for output xarray objects
@@ -396,54 +394,62 @@ def xarray_reduce(
             if is_missing_dim:
                 missing_dim[k] = v
 
-    # dim_tuple contains dimensions we are reducing over. These need to be the last
-    # core dimensions to be synchronized with axis.
-    input_core_dims = [[d for d in grouper_dims if d not in dim_tuple] + list(dim_tuple)]
-    input_core_dims += [list(b.dims) for b in by_da]
-
     newdims: tuple[Dim, ...] = (
         quantile_new_dims_func(**finalize_kwargs) if func in ["quantile", "nanquantile"] else ()
     )
 
-    output_core_dims = [d for d in input_core_dims[0] if d not in dim_tuple]
-    output_core_dims.extend(group_names)
+    remaining_grouper_dims = [d for d in grouper_dims if d not in dim_tuple]
+    output_core_dims = remaining_grouper_dims + list(group_names)
     vector_dims = [dim.name for dim in newdims if not dim.is_scalar]
     output_core_dims.extend(vector_dims)
 
     output_sizes = group_sizes
     output_sizes.update({dim.name: dim.size for dim in newdims if dim.size != 0})
 
-    actual = xr.apply_ufunc(
-        wrapper,
-        ds_broad.drop_vars(tuple(missing_dim)).transpose(..., *grouper_dims),
-        *by_da,
-        input_core_dims=input_core_dims,
-        # for xarray's test_groupby_duplicate_coordinate_labels
-        exclude_dims=set(dim_tuple),
-        output_core_dims=[output_core_dims],
-        dask="allowed",
-        dask_gufunc_kwargs=dict(
-            output_sizes=output_sizes,
-            output_dtypes=[dtype] if dtype is not None else None,
-        ),
-        keep_attrs=keep_attrs,
-        kwargs={
-            "func": func,
-            "axis": axis,
-            "sort": sort,
-            "fill_value": fill_value,
-            "method": method,
-            "min_count": min_count,
-            "skipna": skipna,
-            "engine": engine,
-            "reindex": reindex,
-            "expected_groups": tuple(expected_groups_valid_list),
-            "isbin": isbins,
-            "finalize_kwargs": finalize_kwargs,
-            "dtype": dtype,
-            "core_dims": input_core_dims,
-        },
-    )
+    def reduce(data):
+        reduce_dims = [d for d in dim_tuple if d in data.dims]
+        input_core_dims = [remaining_grouper_dims + reduce_dims, *(list(b.dims) for b in by_da)]
+        return xr.apply_ufunc(
+            wrapper,
+            data,
+            *by_da,
+            input_core_dims=input_core_dims,
+            # for xarray's test_groupby_duplicate_coordinate_labels
+            exclude_dims=set(reduce_dims),
+            output_core_dims=[output_core_dims],
+            dask="allowed",
+            dask_gufunc_kwargs=dict(
+                output_sizes=output_sizes,
+                output_dtypes=[dtype] if dtype is not None else None,
+            ),
+            keep_attrs=keep_attrs,
+            kwargs={
+                "func": func,
+                "axis": tuple(range(-len(reduce_dims), 0)),
+                "sort": sort,
+                "fill_value": fill_value,
+                "method": method,
+                "min_count": min_count,
+                "skipna": skipna,
+                "engine": engine,
+                "reindex": reindex,
+                "expected_groups": tuple(expected_groups_valid_list),
+                "isbin": isbins,
+                "finalize_kwargs": finalize_kwargs,
+                "dtype": dtype,
+                "core_dims": input_core_dims,
+            },
+        )
+
+    to_reduce = ds_broad.drop_vars(tuple(missing_dim)).transpose(..., *grouper_dims)
+    if any(d not in v.dims for v in to_reduce.data_vars.values() for d in dims_not_in_groupers):
+        # A missing reduction dimension must not repeat a variable's observations.
+        actual = to_reduce.map(reduce, keep_attrs=keep_attrs)
+        # Dataset.map only carries coordinates attached to a data variable.
+        coords = ds.coords.to_dataset().drop_dims(dim_tuple, errors="ignore")
+        actual = actual.assign_coords(coords.drop_vars(actual.coords, errors="ignore").coords)
+    else:
+        actual = reduce(to_reduce)
 
     # restore non-dim coord variables without the core dimension
     # TODO: shouldn't apply_ufunc handle this?
@@ -463,7 +469,7 @@ def xarray_reduce(
             expect3 = expect2.to_numpy()
         else:
             expect3 = expect2
-        if isinstance(actual, xr.Dataset) and name in actual:
+        if name in actual:
             actual = actual.drop_vars(name)
         # When grouping by MultiIndex, expect is an pd.Index wrapping
         # an object array of tuples
