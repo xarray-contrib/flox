@@ -469,7 +469,7 @@ def xarray_reduce(
             expect3 = expect2.to_numpy()
         else:
             expect3 = expect2
-        if isinstance(actual, xr.Dataset) and name in actual:
+        if name in actual:
             actual = actual.drop_vars(name)
         # When grouping by MultiIndex, expect is an pd.Index wrapping
         # an object array of tuples
