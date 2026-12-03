@@ -16,6 +16,8 @@ import toolz as tlz
 if TYPE_CHECKING:
     from typing import Literal
 
+    from dask.typing import Key
+
     from .aggregations import Aggregation
     from .core import T_Axes, T_Engine, T_Method
     from .lib import ArrayLayer
@@ -160,9 +162,9 @@ def _expand_dims(results: IntermediateDict) -> IntermediateDict:
 
 def _aggregate(
     x_chunk,
+    expected_groups,
     combine,
     agg: Aggregation,
-    expected_groups,
     axis,
     keepdims: bool,
     fill_value,
@@ -473,21 +475,28 @@ def dask_groupby_agg(
             out_name = f"{name}-reduce-{method}-{token}"
             groups_ = []
             chunks_as_array = tuple(np.array(c) for c in array.chunks)
-            dsk: Graph = {}
+            dsk: dict[Key, Any] = {}
             for icohort, (blks, cohort) in enumerate(chunks_cohorts.items()):
                 cohort_index = pd.Index(cohort)
-                reindexer = (
-                    partial(
-                        reindex_intermediates,
-                        agg=agg,
-                        unique_groups=cohort_index,
-                        array_type=reindex.array_type,
-                    )
-                    if do_simple_combine
-                    else identity
+                # Share the labels across all spatial blocks in this cohort.
+                cohort_key = (f"{out_name}-groups", icohort)
+                dsk[cohort_key] = cohort_index
+                if do_simple_combine:
+                    reindexer = reindex_intermediates
+                    reindexer_args = (agg, cohort_key, reindex.array_type)
+                else:
+                    reindexer = identity
+                    reindexer_args = ()
+                subset = subset_to_blocks(
+                    intermediate,
+                    blks,
+                    block_shape,
+                    reindexer,
+                    chunks_as_array,
+                    reindexer_args=reindexer_args,
+                    name=f"groupby-cohort-{token}-{icohort}",
                 )
-                subset = subset_to_blocks(intermediate, blks, block_shape, reindexer, chunks_as_array)
-                dsk |= subset.layer  # type: ignore[operator]
+                dsk |= subset.layer
                 # now that we have reindexed, we can set reindex=True explicitlly
                 new_reindex = ReindexStrategy(blockwise=do_simple_combine, array_type=reindex.array_type)
                 _tree_reduce(
@@ -497,9 +506,8 @@ def dask_groupby_agg(
                     block_index=icohort,
                     axis=axis,
                     combine=partial(combine, agg=agg, reindex=new_reindex, keepdims=True),
-                    aggregate=partial(
-                        aggregate, expected_groups=cohort_index, reindex=new_reindex, keepdims=True
-                    ),
+                    aggregate=partial(aggregate, reindex=new_reindex, keepdims=True),
+                    aggregate_args=(cohort_key,),
                 )
                 # This is done because pandas promotes to 64-bit types when an Index is created
                 # So we use the index to generate the return value for consistency with "map-reduce"
@@ -710,6 +718,9 @@ def subset_to_blocks(
     blkshape: tuple[int, ...] | None = None,
     reindexer=identity,
     chunks_as_array: tuple[np.ndarray, ...] | None = None,
+    *,
+    reindexer_args: tuple = (),
+    name: str | None = None,
 ) -> ArrayLayer:
     """
     Advanced indexing of .blocks such that we always get a regular array back.
@@ -719,6 +730,9 @@ def subset_to_blocks(
     array : dask.array
     flatblocks : flat indices of blocks to extract
     blkshape : shape of blocks with which to unravel flatblocks
+    reindexer : callable applied to each selected block
+    reindexer_args : additional task arguments passed after the selected block
+    name : optional Dask layer name if the caller has already tokenized the input
 
     Returns
     -------
@@ -739,14 +753,17 @@ def subset_to_blocks(
     # These rest is copied from dask.array.core.py with slight modifications
     index = tuple(slice(k, k + 1) if isinstance(k, Integral) else k for k in index)
 
-    name = "groupby-cohort-" + tokenize(array, index)
+    if name is None:
+        name = "groupby-cohort-" + tokenize(array, index, reindexer, reindexer_args)
     new_keys = array._key_array[index]
 
     squeezed = tuple(np.squeeze(i) if isinstance(i, np.ndarray) else i for i in index)
     chunks = tuple(tuple(c[i].tolist()) for c, i in zip(chunks_as_array, squeezed))
 
     keys = itertools.product(*(range(len(c)) for c in chunks))
-    layer: Graph = {(name,) + key: (reindexer, tuple(new_keys[key].tolist())) for key in keys}
+    layer: Graph = {
+        (name,) + key: (reindexer, tuple(new_keys[key].tolist()), *reindexer_args) for key in keys
+    }
     return ArrayLayer(layer=layer, chunks=chunks, name=name)
 
 
