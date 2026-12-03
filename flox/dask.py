@@ -482,8 +482,8 @@ def dask_groupby_agg(
                 cohort_key = (f"{out_name}-groups", icohort)
                 dsk[cohort_key] = cohort_index
                 if do_simple_combine:
-                    reindexer = reindex_intermediates
-                    reindexer_args = (agg, cohort_key, reindex.array_type)
+                    reindexer: Callable[..., IntermediateDict] = reindex_intermediates
+                    reindexer_args: tuple[Any, ...] = (agg, cohort_key, reindex.array_type)
                 else:
                     reindexer = identity
                     reindexer_args = ()
