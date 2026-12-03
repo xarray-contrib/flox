@@ -32,6 +32,7 @@ def _tree_reduce(
     name: str,
     out_dsk: Graph,
     aggregate,
+    aggregate_args=(),
     axis: tuple[int, ...],
     block_index: int,
     split_every=None,
@@ -74,6 +75,7 @@ def _tree_reduce(
     return partial_reduce(
         func,
         out_dsk,
+        *aggregate_args,
         chunks=out_chunks,
         split_every=split_every,
         name=name,
@@ -86,7 +88,7 @@ def _tree_reduce(
 def partial_reduce(
     func,
     dsk,
-    *,
+    *args,
     chunks: tuple[tuple[int, ...], ...],
     name: str,
     dep_name: str,
@@ -103,7 +105,7 @@ def partial_reduce(
         assert dep_name != name
         if block_index is not None:
             k = (*k[:-1], block_index)
-        dsk[(name,) + k] = (func, g)
+        dsk[(name,) + k] = (func, g, *args)
     return dsk, out_chunks
 
 

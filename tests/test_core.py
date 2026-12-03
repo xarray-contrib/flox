@@ -1033,6 +1033,25 @@ def test_find_group_cohorts(expected, labels, chunks: tuple[int]) -> None:
 
 
 @requires_dask
+@pytest.mark.parametrize("func", ["sum", "argmax"])
+def test_cohort_indices_are_shared(func):
+    from dask.core import get_deps
+
+    groups = np.tile(np.arange(6), 4)
+    values = np.arange(3 * groups.size).reshape(3, -1)
+    array = dask.array.from_array(values, chunks=(1, 3))
+    result, _ = groupby_reduce(array, groups, func=func, method="cohorts")
+    expected, _ = groupby_reduce(values, groups, func=func)
+    np.testing.assert_array_equal(result.compute(), expected)
+
+    graph = result.__dask_graph__().to_dict()
+    _, dependents = get_deps(graph)
+    indices = {key: value for key, value in graph.items() if isinstance(value, pd.Index)}
+    assert len(indices) == 2
+    assert all(len(dependents[key]) > 1 for key in indices)
+
+
+@requires_dask
 def test_find_cohorts_missing_groups():
     by = np.array([np.nan, np.nan, np.nan, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.0, np.nan, np.nan])
     kwargs = {"func": "sum", "expected_groups": [0, 1, 2], "fill_value": 123}
@@ -1619,6 +1638,18 @@ def test_subset_blocks():
     blockid = (0, 3, 6, 9, 12, 15, 18, 21, 24, 27)
     subset = subset_to_blocks(array, blockid).to_array(array)
     assert subset.blocks.shape == (len(blockid),)
+
+
+@requires_dask
+def test_subset_blocks_reindex_arguments():
+    array = dask.array.arange(12, chunks=3)
+    shifted = [
+        subset_to_blocks(array, [0, 2], reindexer=np.add, reindexer_args=(offset,)).to_array(array)
+        for offset in (1, 3)
+    ]
+    first, second = dask.compute(*shifted)
+    np.testing.assert_array_equal(first, [1, 2, 3, 7, 8, 9])
+    np.testing.assert_array_equal(second, [3, 4, 5, 9, 10, 11])
 
 
 @pytest.mark.skip("temporarily removed this optimization")
