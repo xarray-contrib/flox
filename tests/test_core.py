@@ -1548,6 +1548,38 @@ def test_custom_aggregation_blockwise():
     assert_equal(expected, actual)
 
 
+@requires_dask
+@pytest.mark.parametrize("method", [None, "blockwise"])
+@pytest.mark.parametrize(
+    "labels, chunks, needs_shuffle",
+    [
+        ([0, 1, 0, 1], (1, 1, 1, 1), True),
+        ([0, 1, np.nan, 0, 1], (1, 1, 1, 1, 1), True),
+        ([0, 1] * 10, (12, 2, 2, 2, 2), True),
+        ([0, 1, 0, 1, 2, 2], (4, 2), False),
+        ([0, 0, 0, 1, 1, 1], (2, 2, 2), False),
+    ],
+)
+def test_groupby_median_blockwise_shuffle(method, labels, chunks, needs_shuffle):
+    if not hasattr(da, "shuffle"):
+        pytest.skip("Dask does not support array shuffle")
+
+    data = np.arange(2 * len(labels)).reshape(2, -1)
+    array = da.from_array(data, chunks=(1, chunks))
+    by = np.asarray(labels)
+    expected, expected_groups = groupby_reduce(data, by, func="median")
+
+    with patch.object(da, "shuffle", wraps=da.shuffle) as shuffle:
+        actual, groups = groupby_reduce(array, by, func="median", method=method)
+    assert shuffle.call_count == int(needs_shuffle)
+    if needs_shuffle:
+        (layer_name,) = (name for name in actual.dask.layers if name.startswith("shuffle-"))
+        output_keys = [key for key in actual.dask.layers[layer_name] if key[0] == layer_name]
+        assert len({key[-1] for key in output_keys}) > 1
+    assert_equal(expected, actual)
+    assert_equal(expected_groups, groups)
+
+
 @pytest.mark.parametrize("func", ALL_FUNCS)
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_dtype(func, dtype, engine):

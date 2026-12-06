@@ -223,6 +223,56 @@ def rechunk_for_blockwise(
         return None, array
 
 
+def _rechunk_or_shuffle_for_blockwise(
+    array: DaskArray, labels: np.ndarray
+) -> tuple[bool, DaskArray, np.ndarray]:
+    """Put each group of factorized 1D labels into a single Dask block."""
+    import dask.array as da
+
+    axis = array.ndim - 1
+    chunks = array.chunks[axis]
+    if len(chunks) == 1:
+        return True, array, labels
+    if not hasattr(da, "shuffle") or np.isnan(array.shape).any():
+        return False, array, labels
+
+    # Keep source order within each group. Missing labels are excluded from
+    # the containment check and need not be copied into the shuffled array.
+    positions = np.flatnonzero(labels >= 0)
+    if positions.size == 0:
+        return True, array, labels
+    order = positions[np.argsort(labels[positions], kind="stable")]
+    sorted_labels = labels[order]
+    splits = np.flatnonzero(sorted_labels[:-1] != sorted_labels[1:]) + 1
+    first = order[np.r_[0, splits]]
+    last = order[np.r_[splits - 1, order.size - 1]]
+
+    def groups_fit_in_chunks(chunks):
+        boundaries = np.cumsum(chunks)[:-1]
+        return np.array_equal(
+            np.searchsorted(boundaries, first, side="right"),
+            np.searchsorted(boundaries, last, side="right"),
+        )
+
+    if groups_fit_in_chunks(chunks):
+        return True, array, labels
+
+    _, rechunked = rechunk_for_blockwise(array, axis, labels)
+    rechunked_chunks = rechunked.chunks[axis]
+    if len(rechunked_chunks) == 1:
+        # Rechunking can gather an entire axis when group spans overlap.
+        # Shuffle instead to preserve the parallelism across those groups.
+        group_order = np.argsort(first)
+        keep_rechunked = not (last[group_order[:-1]] > first[group_order[1:]]).any()
+    else:
+        keep_rechunked = groups_fit_in_chunks(rechunked_chunks)
+    if keep_rechunked:
+        return True, rechunked, labels
+
+    indexer = [indices.tolist() for indices in np.split(order, splits)]
+    return True, da.shuffle(array, indexer, axis=axis), sorted_labels
+
+
 __all__ = [
     "rechunk_for_blockwise",
     "rechunk_for_cohorts",

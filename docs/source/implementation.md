@@ -154,6 +154,11 @@ For resampling type reductions,
 In this case, it makes sense to use `dask.dataframe` resample strategy which is to rechunk using {py:func}`flox.rechunk_for_blockwise`
 so that all members of a group are in a single block. Then, the groupby operation can be applied blockwise.
 
+With Dask's array shuffle available, blockwise-only reductions such as median
+also support interleaved labels from a 1D NumPy array. Flox shuffles the data and
+labels together if rechunking leaves a group split across blocks or gathers all
+interleaved groups into one block.
+
 ```{image} ../diagrams/new-blockwise-annotated.svg
 ---
 alt: blockwise-strategy-schematic

@@ -33,7 +33,7 @@ from .factorize import (
     factorize_,
 )
 from .lib import sparse_array_type
-from .rechunk import rechunk_for_blockwise
+from .rechunk import _rechunk_or_shuffle_for_blockwise, rechunk_for_blockwise
 from .reindex import (
     ReindexArrayType,
     ReindexStrategy,
@@ -1101,6 +1101,20 @@ def groupby_reduce(
         else:
             preferred_method = "map-reduce"
             chunks_cohorts = {}
+
+        if (
+            method in (None, "blockwise")
+            and preferred_method != "blockwise"
+            and agg.chunk == (None,)
+            and not _is_arg_reduction(agg)
+            and not any_by_dask
+            and nax == 1
+            and by_.ndim == 1
+            and by_.size == array.shape[-1]
+        ):
+            blockwise, array, by_ = _rechunk_or_shuffle_for_blockwise(array, by_)
+            if blockwise:
+                preferred_method = "blockwise"
 
         method = _choose_method(method, preferred_method, agg, by_, nax)
 
