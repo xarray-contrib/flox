@@ -150,13 +150,15 @@ def nanmedian(group_idx, array, engine, *, axis=-1, size=None, fill_value=None, 
     )
 
 
-def quantile(group_idx, array, engine, *, q, axis=-1, size=None, fill_value=None, dtype=None):
+def quantile(
+    group_idx, array, engine, *, q, method="linear", axis=-1, size=None, fill_value=None, dtype=None
+):
     return npg.aggregate_numpy.aggregate(
         group_idx,
         array,
         func=partial(
             _casting_wrapper,
-            partial(np.quantile, q=q),
+            partial(np.quantile, q=q, method=method),
             dtype=np.result_type(dtype, array.dtype),
         ),
         axis=axis,
@@ -166,13 +168,15 @@ def quantile(group_idx, array, engine, *, q, axis=-1, size=None, fill_value=None
     )
 
 
-def nanquantile(group_idx, array, engine, *, q, axis=-1, size=None, fill_value=None, dtype=None):
+def nanquantile(
+    group_idx, array, engine, *, q, method="linear", axis=-1, size=None, fill_value=None, dtype=None
+):
     return npg.aggregate_numpy.aggregate(
         group_idx,
         array,
         func=partial(
             _casting_wrapper,
-            partial(np.nanquantile, q=q),
+            partial(np.nanquantile, q=q, method=method),
             dtype=np.result_type(dtype, array.dtype),
         ),
         axis=axis,

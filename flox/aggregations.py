@@ -685,7 +685,7 @@ nanmedian = Aggregation(
 )
 
 
-def quantile_new_dims_func(q) -> tuple[Dim]:
+def quantile_new_dims_func(q, **kwargs) -> tuple[Dim]:
     return (Dim(name="quantile", values=q),)
 
 
@@ -1043,8 +1043,11 @@ def is_supported_aggregation(array, func: str, **kwargs) -> bool:
     module, *_ = type(array).__module__.split(".")
 
     if module in ["numpy", "cubed", "xarray"]:
-        if "quantile" in func and kwargs.get("method", "linear") != "linear":
-            return False
+        if "quantile" in func:
+            from .aggregate_flox import QUANTILE_METHODS
+
+            if kwargs.get("method", "linear") not in QUANTILE_METHODS:
+                return False
         if func in REDUCTIONS:
             return True
         if module == "cubed" and func in SCANS:

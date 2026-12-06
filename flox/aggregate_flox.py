@@ -47,7 +47,116 @@ def _lerp(a, b, *, t, dtype, out=None):
     return out
 
 
-def quantile_(array, inv_idx, *, q, axis, skipna, group_idx, dtype=None, out=None):
+def _compute_virtual_index(n, quantiles, alpha: float, beta: float):
+    """Hyndman & Fan (1996) virtual index formula matching numpy.quantile."""
+    return n * quantiles + (alpha + quantiles * (1 - alpha - beta)) - 1
+
+
+def _get_gamma_mask(shape, default_value, conditioned_value, where):
+    out = np.full(shape, default_value, dtype=np.float64)
+    np.copyto(out, conditioned_value, where=where, casting="unsafe")
+    return out
+
+
+def _discrete_interpolation_to_boundaries(index, gamma_condition_fun):
+    previous = np.floor(index)
+    next_idx = previous + 1
+    gamma = index - previous
+    res = _get_gamma_mask(
+        shape=index.shape,
+        default_value=next_idx,
+        conditioned_value=previous,
+        where=gamma_condition_fun(gamma, index),
+    ).astype(np.int64)
+    res[res < 0] = 0
+    return res
+
+
+def _inverted_cdf(n, quantiles):
+    return _discrete_interpolation_to_boundaries(
+        (n * quantiles) - 1,
+        lambda gamma, _: gamma == 0,
+    )
+
+
+def _closest_observation(n, quantiles):
+    return _discrete_interpolation_to_boundaries(
+        (n * quantiles) - 1 - 0.5,
+        lambda gamma, index: (gamma == 0) & (np.floor(index) % 2 == 1),
+    )
+
+
+QUANTILE_METHODS = {
+    "inverted_cdf": {
+        "get_virtual_index": _inverted_cdf,
+        "fix_gamma": None,
+    },
+    "averaged_inverted_cdf": {
+        "get_virtual_index": lambda n, q: (n * q) - 1,
+        "fix_gamma": lambda gamma, _: _get_gamma_mask(
+            shape=gamma.shape,
+            default_value=1.0,
+            conditioned_value=0.5,
+            where=gamma == 0,
+        ),
+    },
+    "closest_observation": {
+        "get_virtual_index": _closest_observation,
+        "fix_gamma": None,
+    },
+    "interpolated_inverted_cdf": {
+        "get_virtual_index": lambda n, q: _compute_virtual_index(n, q, 0.0, 1.0),
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "hazen": {
+        "get_virtual_index": lambda n, q: _compute_virtual_index(n, q, 0.5, 0.5),
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "weibull": {
+        "get_virtual_index": lambda n, q: _compute_virtual_index(n, q, 0.0, 0.0),
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "linear": {
+        "get_virtual_index": lambda n, q: (n - 1) * q,
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "median_unbiased": {
+        "get_virtual_index": lambda n, q: _compute_virtual_index(n, q, 1 / 3.0, 1 / 3.0),
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "normal_unbiased": {
+        "get_virtual_index": lambda n, q: _compute_virtual_index(n, q, 3 / 8.0, 3 / 8.0),
+        "fix_gamma": lambda gamma, _: gamma,
+    },
+    "lower": {
+        "get_virtual_index": lambda n, q: np.floor((n - 1) * q).astype(np.int64),
+        "fix_gamma": None,
+    },
+    "higher": {
+        "get_virtual_index": lambda n, q: np.ceil((n - 1) * q).astype(np.int64),
+        "fix_gamma": None,
+    },
+    "midpoint": {
+        "get_virtual_index": lambda n, q: 0.5 * (np.floor((n - 1) * q) + np.ceil((n - 1) * q)),
+        "fix_gamma": lambda gamma, index: _get_gamma_mask(
+            shape=gamma.shape,
+            default_value=0.5,
+            conditioned_value=0.0,
+            where=index % 1 == 0,
+        ),
+    },
+    "nearest": {
+        "get_virtual_index": lambda n, q: np.around((n - 1) * q).astype(np.int64),
+        "fix_gamma": None,
+    },
+}
+
+
+def quantile_(array, inv_idx, *, q, axis, skipna, group_idx, method="linear", dtype=None, out=None):
+    if method not in QUANTILE_METHODS:
+        raise ValueError(f"{method!r} is not a valid quantile method. Use one of: {tuple(QUANTILE_METHODS)}")
+    method_props = QUANTILE_METHODS[method]
+
     inv_idx = np.concatenate((inv_idx, [array.shape[-1]]))
 
     array_validmask = notnull(array)
@@ -76,13 +185,14 @@ def quantile_(array, inv_idx, *, q, axis, skipna, group_idx, dtype=None, out=Non
     q = np.atleast_1d(qin)
     q = np.reshape(q, (len(q),) + (1,) * array.ndim)
 
-    # This is numpy's method="linear"
-    # TODO: could support all the interpolations here
     offset = actual_sizes.cumsum(axis=-1)
-    actual_sizes -= 1
-    virtual_index = q * actual_sizes
-    # virtual_index is relative to group starts, so now offset that
-    virtual_index[..., 1:] += offset[..., :-1]
+    group_starts = np.zeros_like(offset)
+    group_starts[..., 1:] = offset[..., :-1]
+
+    safe_sizes = np.maximum(actual_sizes, 1)
+    max_valid = safe_sizes - 1
+
+    virtual_index = np.asanyarray(method_props["get_virtual_index"](safe_sizes, q))
 
     is_scalar_q = is_scalar(qin)
     if is_scalar_q:
@@ -91,16 +201,25 @@ def quantile_(array, inv_idx, *, q, axis, skipna, group_idx, dtype=None, out=Non
     else:
         idxshape = (q.shape[0],) + array.shape[:-1] + (actual_sizes.shape[-1],)
 
-    lo_ = np.floor(
-        virtual_index,
-        casting="unsafe",
-        out=np.empty(virtual_index.shape, dtype=np.int64),
-    )
-    hi_ = np.ceil(
-        virtual_index,
-        casting="unsafe",
-        out=np.empty(virtual_index.shape, dtype=np.int64),
-    )
+    fix_gamma = method_props["fix_gamma"]
+    if fix_gamma is None:
+        lo_rel = np.clip(virtual_index, 0, max_valid).astype(np.int64)
+        hi_rel = lo_rel
+        gamma = None
+    else:
+        lo_raw = np.floor(virtual_index)
+        lo_rel = np.clip(lo_raw, 0, max_valid).astype(np.int64)
+        hi_rel = np.clip(lo_raw + 1, 0, max_valid).astype(np.int64)
+        below = virtual_index < 0
+        above = virtual_index >= max_valid
+        lo_rel = np.where(below, 0, np.where(above, max_valid, lo_rel))
+        hi_rel = np.where(below, 0, np.where(above, max_valid, hi_rel))
+        gamma = np.asanyarray(virtual_index - lo_raw, dtype=np.float64)
+        gamma = fix_gamma(gamma, virtual_index)
+
+    max_global = array.shape[-1] - 1 if array.shape[-1] > 0 else 0
+    lo_ = np.clip(lo_rel + group_starts, 0, max_global)
+    hi_ = np.clip(hi_rel + group_starts, 0, max_global)
     kth = np.unique(np.concatenate([lo_.reshape(-1), hi_.reshape(-1)]))
 
     # partition the complex array in-place
@@ -118,12 +237,17 @@ def quantile_(array, inv_idx, *, q, axis, skipna, group_idx, dtype=None, out=Non
 
     # get bounds, Broadcast to (num quantiles, ..., num labels)
     loval = np.take_along_axis(a_, np.broadcast_to(lo_, idxshape), axis=axis)
-    hival = np.take_along_axis(a_, np.broadcast_to(hi_, idxshape), axis=axis)
-
-    # TODO: could support all the interpolations here
-    gamma = np.broadcast_to(virtual_index, idxshape) - lo_
-    result = _lerp(loval, hival, t=gamma, out=out, dtype=dtype)
-    tomask = actual_sizes == -1
+    if gamma is None:
+        if out is None:
+            result = loval.astype(dtype, copy=True) if dtype is not None else loval.copy()
+        else:
+            np.copyto(out, loval, casting="unsafe")
+            result = out
+    else:
+        hival = np.take_along_axis(a_, np.broadcast_to(hi_, idxshape), axis=axis)
+        gamma = np.broadcast_to(gamma, idxshape)
+        result = _lerp(loval, hival, t=gamma, out=out, dtype=dtype)
+    tomask = actual_sizes == 0
     if not skipna and np.any(nanmask):
         tomask |= nanmask
     result[..., tomask] = np.nan
