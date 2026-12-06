@@ -86,7 +86,8 @@ def xarray_reduce(
     skipna: bool | None = None,
     min_count: int | None = None,
     reindex: ReindexStrategy | bool | None = None,
-    **finalize_kwargs,
+    finalize_kwargs: dict[str, Any] | None = None,
+    **kwargs,
 ):
     """GroupBy reduce operations on xarray objects using numpy-groupies.
 
@@ -179,8 +180,12 @@ def xarray_reduce(
         By default, the type of ``array`` is preserved. You may optionally reindex to a sparse array type to further control memory
         in the case of ``expected_groups`` being very large. Pass a ``ReindexStrategy`` instance with the appropriate ``array_type``,
         for example (``reindex=ReindexStrategy(blockwise=False, array_type=ReindexArrayType.SPARSE_COO)``).
-    **finalize_kwargs: dict, optional
-        kwargs passed to the finalize function, like ``ddof`` for var, std or ``q`` for quantile.
+    finalize_kwargs : dict, optional
+        Dictionary of kwargs passed to the finalize function, like ``ddof`` for var, std or ``q`` and ``method``
+        for quantile. Use this when a finalize kwarg name collides with an ``xarray_reduce`` parameter (such as
+        ``method``).
+    **kwargs: Any, optional
+        Additional kwargs passed to the finalize function (merged with ``finalize_kwargs``).
 
     Returns
     -------
@@ -216,6 +221,16 @@ def xarray_reduce(
     Coordinates:
       * label    (label) int64 32B 0 1 2 3
     """
+
+    if finalize_kwargs is None:
+        finalize_kwargs = kwargs
+    elif kwargs:
+        overlap = set(finalize_kwargs) & set(kwargs)
+        if overlap:
+            raise TypeError(
+                f"Got duplicate keyword argument(s) in finalize_kwargs and kwargs: {sorted(overlap)}"
+            )
+        finalize_kwargs = {**finalize_kwargs, **kwargs}
 
     if skipna is not None and isinstance(func, Aggregation):
         raise ValueError("skipna must be None when func is an Aggregation.")

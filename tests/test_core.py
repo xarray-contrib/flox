@@ -2357,10 +2357,13 @@ def test_cubed_is_supported_aggregation():
 
 
 def test_is_supported_aggregation_quantile_method():
+    from flox.aggregate_flox import QUANTILE_METHODS
+
     array = np.array([1, 2, 3])
     assert flox.is_supported_aggregation(array, "quantile")
-    assert flox.is_supported_aggregation(array, "quantile", method="linear")
-    assert not flox.is_supported_aggregation(array, "quantile", method="nearest")
     assert flox.is_supported_aggregation(array, "nanquantile")
-    assert flox.is_supported_aggregation(array, "nanquantile", method="linear")
-    assert not flox.is_supported_aggregation(array, "nanquantile", method="nearest")
+    for qmethod in QUANTILE_METHODS:
+        assert flox.is_supported_aggregation(array, "quantile", method=qmethod)
+        assert flox.is_supported_aggregation(array, "nanquantile", method=qmethod)
+    assert not flox.is_supported_aggregation(array, "quantile", method="unsupported")
+    assert not flox.is_supported_aggregation(array, "nanquantile", method="unsupported")

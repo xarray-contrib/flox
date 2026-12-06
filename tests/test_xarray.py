@@ -749,6 +749,67 @@ def test_multiple_quantiles(q, chunk, by_ndim, skipna):
     xr.testing.assert_allclose(expected, actual)
 
 
+@pytest.mark.parametrize(
+    "qmethod",
+    [
+        "inverted_cdf",
+        "averaged_inverted_cdf",
+        "closest_observation",
+        "interpolated_inverted_cdf",
+        "hazen",
+        "weibull",
+        "linear",
+        "median_unbiased",
+        "normal_unbiased",
+        "lower",
+        "higher",
+        "midpoint",
+        "nearest",
+    ],
+)
+@pytest.mark.parametrize("q", (0.5, (0.0, 0.1, 0.5, 0.9, 1.0)))
+@pytest.mark.parametrize("skipna", [False, True])
+def test_quantile_methods_and_finalize_kwargs(qmethod, q, skipna):
+    # Regression test for https://github.com/xarray-contrib/flox/issues/340
+    array = np.array(
+        [
+            [1.0, -1.0, np.nan, 3.0, 4.0, 10.0, 5.0, 2.0, 8.0, 9.0],
+            [np.nan, np.nan, np.nan, 3.0, np.nan, 10.0, 5.0, 7.0, 8.0, np.nan],
+        ]
+    )
+    labels = np.array([0, 0, 0, 1, 0, 1, 1, 2, 2, 2])
+    da = xr.DataArray(array, dims=("x", "y"))
+    by = xr.DataArray(labels, dims=("y",), name="by")
+
+    actual = xarray_reduce(
+        da,
+        by,
+        func="quantile",
+        method="blockwise",
+        skipna=skipna,
+        engine="flox",
+        finalize_kwargs={"q": q, "method": qmethod},
+    )
+    with xr.set_options(use_flox=False):
+        expected = da.groupby(by).quantile(q, skipna=skipna, method=qmethod)
+    xr.testing.assert_allclose(expected, actual)
+
+
+def test_xarray_reduce_finalize_kwargs_errors():
+    labels = xr.DataArray([1, 2, 3, 1, 2, 3, 0, 0, 0], dims="x", name="label")
+    da = xr.ones_like(labels, dtype=float)
+    with pytest.raises(TypeError, match="duplicate keyword argument"):
+        xarray_reduce(da, labels, func="quantile", finalize_kwargs={"q": 0.5}, q=0.5)
+    with pytest.raises(ValueError, match="not a valid quantile method"):
+        xarray_reduce(
+            da,
+            labels,
+            func="quantile",
+            engine="flox",
+            finalize_kwargs={"q": 0.5, "method": "invalid_method"},
+        )
+
+
 @pytest.mark.parametrize("func", ALL_FUNCS)
 def test_direct_reduction(func):
     if "arg" in func or "mode" in func:
