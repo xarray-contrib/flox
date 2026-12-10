@@ -502,13 +502,53 @@ def xarray_reduce(
                 )
 
     if missing_dim:
+        reduce_func_name: str | None = None
+        reduce_skipna = skipna
+        if isinstance(func, str):
+            if func.startswith("nan"):
+                reduce_func_name = func[3:]
+                reduce_skipna = True
+            else:
+                reduce_func_name = func
+        elif isinstance(func.name, str):
+            if func.name.startswith("nan"):
+                reduce_func_name = func.name[3:]
+                reduce_skipna = True
+            else:
+                reduce_func_name = func.name
+
         for k, v in missing_dim.items():
-            missing_group_dims = {d: size for d, size in group_sizes.items() if d not in v.dims}
+            reduced = v
+            if reduce_func_name in {
+                "count",
+                "std",
+                "var",
+                "any",
+                "all",
+                "sum",
+                "prod",
+                "mean",
+                "median",
+                "min",
+                "max",
+            }:
+                method_fn = getattr(v, reduce_func_name)
+                reduce_kwargs: dict[str, Any] = {"dim": (), "keep_attrs": keep_attrs}
+                if reduce_func_name not in {"count", "any", "all"}:
+                    if reduce_skipna is not None:
+                        reduce_kwargs["skipna"] = reduce_skipna
+                    if reduce_func_name in {"sum", "prod"} and min_count is not None:
+                        reduce_kwargs["min_count"] = min_count
+                    if reduce_func_name in {"std", "var"} and "ddof" in finalize_kwargs:
+                        reduce_kwargs["ddof"] = finalize_kwargs["ddof"]
+                reduced = method_fn(**reduce_kwargs)
+
+            missing_group_dims = {d: size for d, size in group_sizes.items() if d not in reduced.dims}
             # The expand_dims is for backward compat with xarray's questionable behaviour
             if missing_group_dims:
-                actual[k] = v.expand_dims(missing_group_dims).variable
+                actual[k] = reduced.expand_dims(missing_group_dims).variable
             else:
-                actual[k] = v.variable
+                actual[k] = reduced.variable
 
     if isinstance(obj, xr.DataArray):
         return obj._from_temp_dataset(actual)

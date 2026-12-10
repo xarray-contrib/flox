@@ -844,3 +844,55 @@ def test_nanmedian_gh_494():
     result_pandas = pd.Series(data).rename("data").groupby(group.values).agg("median")
     result_pandas.index.name = "group"
     pd.testing.assert_series_equal(result_flox, result_pandas)
+
+
+@pytest.mark.parametrize(
+    "func, kwargs",
+    [
+        ("count", {}),
+        ("std", {}),
+        ("std", {"ddof": 1}),
+        ("var", {}),
+        ("var", {"ddof": 1}),
+        ("any", {}),
+        ("all", {}),
+        ("sum", {}),
+        ("mean", {}),
+        ("max", {}),
+        ("min", {}),
+    ],
+)
+def test_xarray_reduce_missing_dim_gh_527(func, kwargs):
+    """Variables without the reduced dimension should still be reduced over dim=() (#527)."""
+    ds = xr.Dataset(
+        {
+            "a": (("time", "x"), [[1.0, np.nan], [3.0, 4.0], [5.0, 6.0]]),
+            "b": ("x", [1.5, np.nan]),
+        },
+        coords={"labels": ("time", [0, 0, 1])},
+    )
+    actual = xarray_reduce(ds, "labels", func=func, **kwargs)
+    with xr.set_options(use_flox=False):
+        expected = getattr(ds.groupby("labels"), func)(**kwargs)
+    xr.testing.assert_identical(actual, expected)
+
+
+@requires_dask
+@pytest.mark.parametrize("func", ["count", "std", "var", "nanstd", "nanvar"])
+def test_xarray_reduce_missing_dim_dask_gh_527(func):
+    ds = xr.Dataset(
+        {
+            "a": (
+                ("time", "x"),
+                dask.array.from_array([[1.0, np.nan], [3.0, 4.0], [5.0, 6.0]], chunks=(2, 2)),
+            ),
+            "b": ("x", dask.array.from_array([1.5, np.nan], chunks=2)),
+        },
+        coords={"labels": ("time", [0, 0, 1])},
+    )
+    actual = xarray_reduce(ds, "labels", func=func)
+    assert isinstance(actual["b"].data, dask.array.Array)
+    xr_func = func[3:] if func.startswith("nan") else func
+    with xr.set_options(use_flox=False):
+        expected = getattr(ds.compute().groupby("labels"), xr_func)()
+    xr.testing.assert_identical(actual.compute(), expected)
