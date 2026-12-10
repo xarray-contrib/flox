@@ -510,7 +510,7 @@ def xarray_reduce(
                 reduce_skipna = True
             else:
                 reduce_func_name = func
-        elif isinstance(func, Aggregation) and isinstance(func.name, str):
+        elif isinstance(func.name, str):
             if func.name.startswith("nan"):
                 reduce_func_name = func.name[3:]
                 reduce_skipna = True
