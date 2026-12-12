@@ -408,6 +408,40 @@ def test_arg_reduction_dtype_is_int(size, func):
     assert actual.dtype.kind == "i"
 
 
+@pytest.mark.parametrize("func", ("argmax", "nanargmax", "argmin", "nanargmin"))
+@pytest.mark.parametrize("fill_value", [-1, 99])
+def test_arg_reduction_missing_group(func, fill_value):
+    values = np.array([1.0, 5.0, 4.0, 6.0])
+    labels = np.array([0, 0, 2, 2])
+    actual, groups = groupby_reduce(
+        values, labels, func=func, engine="numpy", expected_groups=np.arange(3), fill_value=fill_value
+    )
+    expected = [1, fill_value, 3] if "max" in func else [0, fill_value, 2]
+    assert_equal(groups, np.arange(3))
+    assert_equal(actual, np.array(expected, dtype=np.intp))
+
+
+@requires_dask
+def test_arg_reduction_all_nan_chunks():
+    # Each row has one entirely missing group, plus another absent from the labels.
+    values = da.from_array(
+        [[np.nan, np.nan, 4.0, 6.0, np.nan, 2.0], [3.0, 7.0, np.nan, np.nan, 9.0, np.nan]],
+        chunks=(2, 3),
+    )
+    actual, groups = groupby_reduce(
+        values,
+        np.array([0, 0, 2, 2, 0, 2]),
+        func="nanargmax",
+        axis=-1,
+        method="map-reduce",
+        engine="numpy",
+        expected_groups=np.arange(3),
+        fill_value=99,
+    )
+    assert_equal(groups, np.arange(3))
+    assert_equal(actual, np.array([[99, 99, 3], [4, 99, 99]], dtype=np.intp))
+
+
 def test_groupby_reduce_count():
     array = np.array([0, 0, np.nan, np.nan, np.nan, 1, 1])
     labels = np.array(["a", "b", "b", "b", "c", "c", "c"])
