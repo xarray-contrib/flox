@@ -154,6 +154,15 @@ def _unique(a: np.ndarray) -> np.ndarray:
     return np.sort(pd.unique(a.reshape(-1)))
 
 
+def _unravel_arg_indices(flat: np.ndarray, shape: tuple[int, ...], idx: np.ndarray | None = None):
+    # numpy-groupies can return -1 for missing groups even when fill_value=0.
+    # Keep the sentinel until finalization applies the requested fill value.
+    missing = flat < 0
+    unraveled = np.unravel_index(np.maximum(flat, 0), shape)
+    result = unraveled[-1] if idx is None else idx[unraveled]
+    return np.where(missing, flat, result)
+
+
 def chunk_argreduce(
     array_plus_idx: tuple[np.ndarray, ...],
     by: np.ndarray,
@@ -191,12 +200,8 @@ def chunk_argreduce(
     if not all(isnull(results["groups"])):
         idx = np.broadcast_to(idx, array.shape)
 
-        # array, by get flattened to 1D before passing to npg
-        # so the indexes need to be unraveled
-        newidx = np.unravel_index(results["intermediates"][1], array.shape)
-
-        # Now index into the actual "global" indexes `idx`
-        results["intermediates"][1] = idx[newidx]
+        # Map the flattened block indices back to global indices.
+        results["intermediates"][1] = _unravel_arg_indices(results["intermediates"][1], array.shape, idx)
 
     if reindex and expected_groups is not None:
         results["intermediates"][1] = reindex_(
@@ -518,7 +523,7 @@ def _reduce_blockwise(
     )
 
     if _is_arg_reduction(agg):
-        results["intermediates"][0] = np.unravel_index(results["intermediates"][0], array.shape)[-1]
+        results["intermediates"][0] = _unravel_arg_indices(results["intermediates"][0], array.shape)
 
     result = _finalize_results(results, agg, axis, expected_groups, reindex=reindex)
     return result

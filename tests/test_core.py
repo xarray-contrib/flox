@@ -408,6 +408,19 @@ def test_arg_reduction_dtype_is_int(size, func):
     assert actual.dtype.kind == "i"
 
 
+@pytest.mark.parametrize("func", ("argmax", "nanargmax", "argmin", "nanargmin"))
+@pytest.mark.parametrize("fill_value", [-1, 99])
+def test_arg_reduction_missing_group(func, fill_value):
+    values = np.array([1.0, 5.0, 4.0, 6.0])
+    labels = np.array([0, 0, 2, 2])
+    actual, groups = groupby_reduce(
+        values, labels, func=func, engine="numpy", expected_groups=np.arange(3), fill_value=fill_value
+    )
+    expected = [1, fill_value, 3] if "max" in func else [0, fill_value, 2]
+    assert_equal(groups, np.arange(3))
+    assert_equal(actual, np.array(expected, dtype=np.intp))
+
+
 def test_groupby_reduce_count():
     array = np.array([0, 0, np.nan, np.nan, np.nan, 1, 1])
     labels = np.array(["a", "b", "b", "b", "c", "c", "c"])
