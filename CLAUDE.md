@@ -80,7 +80,6 @@ asv preview
 - **`no-dask.yml`** - Testing without dask dependency
 - **`no-numba.yml`** - Testing without numba dependency
 - **`no-xarray.yml`** - Testing without xarray dependency
-- **`env-numpy1.yml`** - Testing with numpy\<2 constraint
 - **`docs.yml`** - Documentation building environment
 - **`upstream-dev-env.yml`** - Development versions of dependencies
 - **`benchmark.yml`** - Benchmarking environment

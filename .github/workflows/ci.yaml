@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test (${{matrix.env}}, ${{ matrix.python-version }}, ${{ matrix.os }})
+    name: Test (${{matrix.env}}, ${{ matrix.python-version }}, ${{ matrix.os }}${{ matrix.pins && format(', {0}', matrix.pins) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -34,9 +34,11 @@ jobs:
           - os: "ubuntu-latest"
             env: "minimal"
             python-version: "3.11"
-          - os: "windows-latest"
-            env: "numpy1"
+          - os: "ubuntu-latest"
+            env: "complete"
             python-version: "3.11"
+            # oldest supported versions
+            pins: "numpy_groupies==0.11.3"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,12 +52,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
-      - name: Install dependencies (with config file)
-        if: matrix.env == 'numpy1'
-        run: uv sync --group ${{ matrix.env }} --config-file uv-numpy1.toml --no-dev
-      - name: Install dependencies (without config file)
-        if: matrix.env != 'numpy1'
+      - name: Install dependencies
         run: uv sync --group ${{ matrix.env }} --no-dev
+      - name: Install pinned versions
+        if: matrix.pins
+        run: uv pip install ${{ matrix.pins }}
 
       # https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
       - name: Restore cached hypothesis directory
@@ -70,8 +71,8 @@ jobs:
       - name: Run Tests
         id: status
         run: |
-          uv run --no-dev python -c "import xarray; xarray.show_versions()" || true
-          uv run --no-dev pytest --durations=20 --durations-min=0.5 -n auto --cov=./ --cov-report=xml --hypothesis-profile ci
+          uv run --no-sync python -c "import xarray; xarray.show_versions()" || true
+          uv run --no-sync pytest --durations=20 --durations-min=0.5 -n auto --cov=./ --cov-report=xml --hypothesis-profile ci
       - name: Upload code coverage to Codecov
         uses: codecov/codecov-action@v7.0.0
         with:

@@ -109,6 +109,26 @@ len = partial(_len, func="len")
 nanlen = partial(_len, func="nanlen")
 
 
+def _argreduce(group_idx, array, engine, *, func, axis=-1, size=None, fill_value=None, dtype=None):
+    # numpy_groupies>=0.17 fills empty groups with -1 instead of fill_value when given an
+    # axis for 1D arrays, so only pass the axis for nD arrays.
+    return _get_aggregate(engine).aggregate(
+        group_idx,
+        array,
+        axis=axis if array.ndim > 1 else None,
+        func=func,
+        size=size,
+        fill_value=fill_value,
+        dtype=dtype,
+    )
+
+
+argmax = partial(_argreduce, func="argmax")
+nanargmax = partial(_argreduce, func="nanargmax")
+argmin = partial(_argreduce, func="argmin")
+nanargmin = partial(_argreduce, func="nanargmin")
+
+
 def _var_std_wrapper(group_idx, array, engine, *, axis=-1, **kwargs):
     # Attempt to increase numerical stability by subtracting the first element.
     # https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance

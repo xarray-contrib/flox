@@ -79,26 +79,32 @@ def _sparse_agg(
     # factorize again so we can construct a sparse result
     sparse_codes, sparse_groups, sparse_shape, _, sparse_size, _ = factorize_(codes, axes=(0,))
 
-    dense_result = generic_aggregate(
-        sparse_codes,
-        array.data,
-        func=func,
-        engine=engine,
-        dtype=dtype,
-        size=sparse_size,
-        fill_value=fill_value,
-    )
-    dense_counts = generic_aggregate(
-        sparse_codes,
-        array.data,
-        # This counts is used to handle fill_value, so we need a count
-        # of populated data, regardless of NaN value
-        func="len",
-        engine=engine,
-        dtype=int,
-        size=sparse_size,
-        fill_value=0,
-    )
+    if sparse_codes.size == 0:
+        # numpy_groupies>=0.14 raises for an empty group_idx, older versions returned
+        # empty results
+        dense_result = np.empty((0,), dtype=array.dtype if dtype is None else dtype)
+        dense_counts = np.empty((0,), dtype=int)
+    else:
+        dense_result = generic_aggregate(
+            sparse_codes,
+            array.data,
+            func=func,
+            engine=engine,
+            dtype=dtype,
+            size=sparse_size,
+            fill_value=fill_value,
+        )
+        dense_counts = generic_aggregate(
+            sparse_codes,
+            array.data,
+            # This counts is used to handle fill_value, so we need a count
+            # of populated data, regardless of NaN value
+            func="len",
+            engine=engine,
+            dtype=int,
+            size=sparse_size,
+            fill_value=0,
+        )
     assert len(sparse_groups) == 1
     result_coords = np.stack(tuple(g[i] for g, i in zip(groups, np.unravel_index(*sparse_groups, shape))))
 
