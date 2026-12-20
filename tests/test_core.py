@@ -2027,7 +2027,7 @@ def test_nancumsum_singleton_groups_masked() -> None:
         if source is not array:
             assert dask.is_dask_collection(actual)
             (actual,) = dask.compute(actual)
-        assert np.ma.isMaskedArray(actual)
+        assert isinstance(actual, np.ma.MaskedArray)
         np.testing.assert_array_equal(actual.mask, array.mask)
         np.testing.assert_array_equal(actual.compressed(), [0.0])
 
