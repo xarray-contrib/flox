@@ -285,6 +285,9 @@ def groupby_scan(
     (single_axis,) = axis_  # type: ignore[misc]
     # avoid some roundoff error when we can.
     if by_.shape[-1] == 1 or by_.shape == grp_shape:
+        if agg.name == "nancumsum" and array.dtype.kind in "fc":
+            # Scan each singleton independently to preserve masks and avoid cross-group roundoff.
+            array = np.nancumsum(array[..., None], axis=-1)[..., 0]
         array = array.astype(agg.dtype)
         if cast_to is not None:
             array = array.astype(cast_to)
