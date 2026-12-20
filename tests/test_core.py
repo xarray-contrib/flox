@@ -2005,6 +2005,32 @@ def test_cumsum_simple(array, func) -> None:
         assert_equal(actual, expected)
 
 
+@pytest.mark.parametrize("size", [1, 3])
+def test_nancumsum_singleton_groups(size) -> None:
+    array = np.array([np.nan, 2.0, -np.inf], dtype=">f4")[:size]
+    by = np.arange(size)
+    expected = np.array([0.0, 2.0, -np.inf], dtype=array.dtype)[:size]
+    assert_equal(groupby_scan(array, by, func="nancumsum"), expected)
+    if has_dask:
+        da = dask.array.from_array(array, chunks=1)
+        assert_equal(groupby_scan(da, by, func="nancumsum"), expected)
+
+
+def test_nancumsum_singleton_groups_masked() -> None:
+    array = np.ma.array([9.0, np.nan, np.nan], mask=[True, True, False])
+    by = np.arange(3)
+    inputs = [array]
+    if has_dask:
+        inputs.append(dask.array.from_array(array, chunks=1))
+    for source in inputs:
+        actual = groupby_scan(source, by, func="nancumsum")
+        if source is not array:
+            actual = actual.compute()
+        assert np.ma.isMaskedArray(actual)
+        np.testing.assert_array_equal(actual.mask, array.mask)
+        np.testing.assert_array_equal(actual.compressed(), [0.0])
+
+
 def test_cumsum() -> None:
     array = np.array(
         [
