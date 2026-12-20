@@ -2025,7 +2025,8 @@ def test_nancumsum_singleton_groups_masked() -> None:
     for source in inputs:
         actual = groupby_scan(source, by, func="nancumsum")
         if source is not array:
-            actual = actual.compute()
+            assert dask.is_dask_collection(actual)
+            (actual,) = dask.compute(actual)
         assert np.ma.isMaskedArray(actual)
         np.testing.assert_array_equal(actual.mask, array.mask)
         np.testing.assert_array_equal(actual.compressed(), [0.0])
