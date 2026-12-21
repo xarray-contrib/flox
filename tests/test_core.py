@@ -82,7 +82,7 @@ REINDEX_SPARSE_PARAM = pytest.param(
 )
 
 if TYPE_CHECKING:
-    from flox.core import T_Agg, T_Engine, T_ExpectedGroupsOpt, T_Method
+    from flox.core import T_Agg, T_Engine, T_EngineOpt, T_ExpectedGroupsOpt, T_Method
 
 
 def _get_array_func(func: str) -> Callable:
@@ -2156,7 +2156,7 @@ def test_datetime_minmax(engine) -> None:
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
-def test_large_int_mean(engine: str, func: str) -> None:
+def test_large_int_mean(engine: T_Engine, func: str) -> None:
     # GH520: numpy_groupies>=0.14 refuses integer means that are not exact in float64
     array = np.full(745, 2**60, dtype=np.int64)
     by = np.arange(745) // 5
@@ -2165,7 +2165,7 @@ def test_large_int_mean(engine: str, func: str) -> None:
 
 
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
-def test_datetime_mean(engine: str, func: str) -> None:
+def test_datetime_mean(engine: T_Engine, func: str) -> None:
     # GH520
     array = pd.date_range("2020-01-01", periods=745, freq="h", unit="ns").to_numpy()
     by = np.arange(745) // 5
@@ -2188,7 +2188,7 @@ def test_datetime_mean(engine: str, func: str) -> None:
 @pytest.mark.skipif(not HAS_NPG_DATETIME, reason="requires numpy_groupies>=0.16.2")
 @pytest.mark.parametrize("engine", [None, "numpy", pytest.param("numba", marks=requires_numba)])
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
-def test_datetime_mean_exact(engine: str | None, func: str) -> None:
+def test_datetime_mean_exact(engine: T_EngineOpt, func: str) -> None:
     # float64 cannot hold 2**62 + 2, numpy_groupies computes the mean of the int64 ticks exactly
     array = np.array([1, 2**62 + 3], dtype="M8[ns]")
     actual, *_ = flox.groupby_reduce(array, np.zeros(2, dtype=int), func=func, engine=engine)
@@ -2197,7 +2197,7 @@ def test_datetime_mean_exact(engine: str | None, func: str) -> None:
 
 @requires_dask
 @pytest.mark.parametrize("method", ["blockwise", "map-reduce", "cohorts"])
-def test_datetime_mean_dask(engine: str, method: str) -> None:
+def test_datetime_mean_dask(engine: T_Engine, method: T_Method) -> None:
     # GH520: the offset is taken from the first block, which is all NaT here
     array = pd.date_range("2020-01-01", periods=745, freq="h", unit="ns").to_numpy().copy()
     array[:100] = np.datetime64("NaT")
