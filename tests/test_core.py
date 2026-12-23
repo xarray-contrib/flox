@@ -408,6 +408,19 @@ def test_arg_reduction_dtype_is_int(size, func):
     assert actual.dtype.kind == "i"
 
 
+@requires_dask
+@pytest.mark.parametrize("func", ("argmax", "nanargmax", "argmin", "nanargmin"))
+def test_arg_reduction_cohorts_across_chunks(func):
+    # group 1 spans more blocks than dask reduces in one step, so its cohort needs a combine
+    array = np.array([3.0, 1, 4, 1, 5, 9, 2, 6])
+    by = np.array([0, 1, 1, 1, 1, 1, 1, 1])
+    expected, _ = groupby_reduce(array, by, func=func, engine="numpy")
+    actual, _ = groupby_reduce(
+        da.from_array(array, chunks=1), by, func=func, engine="numpy", method="cohorts"
+    )
+    assert_equal(actual, expected)
+
+
 def test_groupby_reduce_count():
     array = np.array([0, 0, np.nan, np.nan, np.nan, 1, 1])
     labels = np.array(["a", "b", "b", "b", "c", "c", "c"])
