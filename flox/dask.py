@@ -490,13 +490,17 @@ def dask_groupby_agg(
                 dsk |= subset.layer  # type: ignore[operator]
                 # now that we have reindexed, we can set reindex=True explicitlly
                 new_reindex = ReindexStrategy(blockwise=do_simple_combine, array_type=reindex.array_type)
+                cohort_combine = partial(combine, agg=agg, keepdims=True)
+                if do_simple_combine:
+                    # _grouped_combine, used for arg reductions, takes no reindex argument
+                    cohort_combine = partial(cohort_combine, reindex=new_reindex)
                 _tree_reduce(
                     subset,
                     out_dsk=dsk,
                     name=out_name,
                     block_index=icohort,
                     axis=axis,
-                    combine=partial(combine, agg=agg, reindex=new_reindex, keepdims=True),
+                    combine=cohort_combine,
                     aggregate=partial(
                         aggregate, expected_groups=cohort_index, reindex=new_reindex, keepdims=True
                     ),
