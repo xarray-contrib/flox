@@ -45,6 +45,7 @@ from . import (
     raise_if_dask_computes,
     requires_cubed,
     requires_dask,
+    requires_numba,
     requires_sparse,
     to_numpy,
 )
@@ -406,6 +407,36 @@ def test_arg_reduction_dtype_is_int(size, func):
 
     actual, _ = groupby_reduce(da.from_array(array, chunks=3), by, func=func, engine="numpy")
     assert actual.dtype.kind == "i"
+
+
+@pytest.mark.parametrize("chunk", [False, pytest.param(True, marks=requires_dask)])
+@pytest.mark.parametrize("func", ["argmax", "argmin", "nanargmax", "nanargmin"])
+@pytest.mark.parametrize("engine", ["numpy", pytest.param("numba", marks=requires_numba)])
+def test_arg_reduction_with_nans(func, chunk, engine):
+    by = np.array([0, 1, 2, 0, 1, 2, 0, 1, 2])
+    array = np.array(
+        [
+            [np.inf, -np.inf, 4, np.nan, 1, 2, np.nan, np.nan, 3],
+            [1, 2, np.nan, 3, np.nan, 4, 5, 6, 7],
+        ]
+    )
+    # NumPy returns positions within each group. Convert them to positions along the axis.
+    expected = []
+    for group in np.unique(by):
+        positions = np.flatnonzero(by == group)
+        expected.append(positions[getattr(np, func)(array[:, positions], axis=-1)])
+
+    if chunk:
+        array = da.from_array(array, chunks=(-1, 6))
+    actual, _ = groupby_reduce(array, by, func=func, engine=engine)
+    assert_equal(actual, np.stack(expected, axis=-1))
+
+
+def test_argmax_nan_at_last_representable_index():
+    array = np.arange(128, dtype=float)
+    array[-1] = np.nan
+    actual, _ = groupby_reduce(array, np.zeros(128, dtype=int), func="argmax", engine="numpy", dtype=np.int8)
+    assert_equal(actual, np.array([127], dtype=np.int8))
 
 
 def test_groupby_reduce_count():

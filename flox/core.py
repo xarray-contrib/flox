@@ -341,6 +341,14 @@ def chunk_reduce(
     final_array_shape += results["groups"].shape
     final_groups_shape += results["groups"].shape
 
+    # numpy_groupies can return the fill value when the extremum is NaN.
+    # Find affected groups before dropping missing labels or reshaping the result.
+    groups_with_nan = None
+    if ("argmax" in funcs or "argmin" in funcs) and array.dtype.kind in "fc":
+        *rows, positions = np.nonzero(np.isnan(array))
+        if positions.size:
+            groups_with_nan = (*rows, group_idx[positions])
+
     # we commonly have func=(..., "nanlen", "nanlen") when
     # counts are needed for the final result as well as for masking
     # optimize that out.
@@ -368,6 +376,15 @@ def chunk_reduce(
                 result = generic_aggregate(
                     group_idx, array, axis=-1, engine=engine, func=reduction, **kw_func
                 ).astype(dt, copy=False)
+            if groups_with_nan is not None:
+                if reduction in ("argmax", "argmin"):
+                    # The axis length may not fit in the requested index dtype.
+                    first_nan = np.full(result.shape, array.shape[-1], dtype=np.intp)
+                    np.minimum.at(first_nan, groups_with_nan, positions)
+                    result[groups_with_nan] = first_nan[groups_with_nan]
+                elif reduction in ("max", "min"):
+                    # The chunk extremum must propagate NaN to the combine step too.
+                    result[groups_with_nan] = np.nan
             if engine == "numbagg":
                 result = _postprocess_numbagg(
                     result,
