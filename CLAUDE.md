@@ -136,7 +136,7 @@ asv preview
 
 ## Dependencies
 
-**Core**: pandas>=1.5, numpy>=1.22, numpy_groupies>=0.9.19, scipy>=1.9, toolz, packaging>=21.3
+**Core**: pandas>=1.5, numpy>=1.26, numpy_groupies>=0.9.19, scipy>=1.9, toolz, packaging>=21.3
 
 **Optional**: cachey, dask, numba, numbagg, xarray (enable with `pip install flox[all]`)
 

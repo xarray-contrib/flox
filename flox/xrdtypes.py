@@ -65,7 +65,7 @@ def maybe_promote(dtype):
     return np.dtype(dtype), fill_value
 
 
-NAT_TYPES = {np.datetime64("NaT").dtype, np.timedelta64("NaT").dtype}
+NAT_TYPES = {np.dtype("datetime64"), np.dtype("timedelta64")}
 
 
 def get_fill_value(dtype):
